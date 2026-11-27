@@ -1,0 +1,44 @@
+import React from 'react';
+import { cn } from '../../lib/utils';
+
+export interface BadgeProps extends React.HTMLAttributes<HTMLDivElement> {
+  variant?: 'default' | 'secondary' | 'outline' | 'success' | 'warning' | 'destructive' | 'info';
+  size?: 'sm' | 'md';
+}
+
+export const Badge: React.FC<BadgeProps> = ({
+  className,
+  variant = 'default',
+  size = 'md',
+  children,
+  ...props
+}) => {
+  const variants = {
+    default: 'bg-primary/10 text-primary border-primary/20',
+    secondary: 'bg-muted text-muted-foreground border-border',
+    outline: 'border-border text-foreground',
+    success: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20',
+    warning: 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20',
+    destructive: 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20',
+    info: 'bg-sky-500/10 text-sky-600 dark:text-sky-400 border-sky-500/20',
+  };
+
+  const sizes = {
+    sm: 'px-1.5 py-0.5 text-[11px] font-medium leading-none',
+    md: 'px-2.5 py-0.5 text-xs font-medium',
+  };
+
+  return (
+    <div
+      className={cn(
+        'inline-flex items-center rounded-full border transition-colors select-none',
+        variants[variant],
+        sizes[size],
+        className
+      )}
+      {...props}
+    >
+      {children}
+    </div>
+  );
+};

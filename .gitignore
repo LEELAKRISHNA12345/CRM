@@ -1,6 +1,10 @@
 node_modules/
-__pycache__/
-*.pyc
+dist/
+dist-ssr/
+*.local
 .env
+.env.local
 .DS_Store
 *.log
+__pycache__/
+*.pyc
