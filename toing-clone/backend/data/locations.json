@@ -1,0 +1,54 @@
+[
+  {
+    "_id": "loc_1791871108296_sfifh",
+    "userId": "usr_jin8xb",
+    "username": "",
+    "avatar": "https://api.dicebear.com/7.x/avataaars/svg?seed=usr_jin8xb",
+    "latitude": 12.270413,
+    "longitude": 76.612902,
+    "accuracy": 10.0,
+    "description": "Checking in live from this spot! \ud83d\udccd",
+    "category": "Food & Cafe",
+    "imageUrl": "",
+    "timestamp": "2026-10-13T05:58:28.296383+00:00"
+  },
+  {
+    "_id": "loc_1791871107269_xx1nl",
+    "userId": "usr_jin8xb",
+    "username": "",
+    "avatar": "https://api.dicebear.com/7.x/avataaars/svg?seed=usr_jin8xb",
+    "latitude": 12.266725,
+    "longitude": 76.616335,
+    "accuracy": 10.0,
+    "description": "Checking in live from this spot! \ud83d\udccd",
+    "category": "Food & Cafe",
+    "imageUrl": "",
+    "timestamp": "2026-10-13T05:58:27.269919+00:00"
+  },
+  {
+    "_id": "loc_1791871097721_hi83e",
+    "userId": "usr_jin8xb",
+    "username": "",
+    "avatar": "https://api.dicebear.com/7.x/avataaars/svg?seed=usr_jin8xb",
+    "latitude": 12.27063,
+    "longitude": 76.635132,
+    "accuracy": 10.0,
+    "description": "Checking in live from this spot! \ud83d\udccd",
+    "category": "Food & Cafe",
+    "imageUrl": "",
+    "timestamp": "2026-10-13T05:58:17.721710+00:00"
+  },
+  {
+    "_id": "loc_1791871060757_lh0x4",
+    "userId": "usr_jin8xb",
+    "username": "",
+    "avatar": "https://api.dicebear.com/7.x/avataaars/svg?seed=usr_jin8xb",
+    "latitude": 11.940065,
+    "longitude": 76.92627,
+    "accuracy": 10.0,
+    "description": "Checking in live from this spot! \ud83d\udccd",
+    "category": "Food & Cafe",
+    "imageUrl": "",
+    "timestamp": "2026-10-13T05:57:40.757328+00:00"
+  }
+]

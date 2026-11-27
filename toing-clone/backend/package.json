@@ -1,0 +1,31 @@
+{
+  "name": "toing-clone-backend",
+  "version": "1.0.0",
+  "description": "Backend API server for Toing Clone - Live Location Sharing Platform with Express and MongoDB",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "nodemon server.js"
+  },
+  "keywords": [
+    "toing",
+    "location-sharing",
+    "geolocation",
+    "leaflet",
+    "mongodb",
+    "express",
+    "geojson"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "body-parser": "^1.20.2",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "mongoose": "^8.3.2"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.0"
+  }
+}

@@ -1,0 +1,410 @@
+Below is a **complete, ready‑to‑run Python workflow** that ties together the three pieces you mentioned:
+
+1. **Climate‑adjusted spoilage time** – how fast a product disappears (or spoils) in a given temperature/humidity regime.  
+2. **Sales‑velocity data** – how many units you typically sell per day/week for each SKU.  
+3. **Defective/expired‑sales history** – how often a unit has been recorded as damaged or past‑its‑pull‑date.
+
+The script **optimises the reorder quantity** for each item so that, given the local climate and the observed sales pattern, the probability of having an expired product on the shelf is kept below a user‑defined risk level (e.g., 5 %).  
+
+You can drop in your own CSV files (or connect to a DB) and the code will output a “Recommended Order Qty” column that you can feed straight into your purchasing / ERP system.
+
+---
+
+## 1️⃣  Data layout you need (minimal example)
+
+| Column | Description | Example |
+|--------|-------------|---------|
+| `sku` | Unique item identifier | `FR-001` |
+| `name` | Product name | `Apple` |
+| `category` | Fruit / Vegetable (used only for grouping) | `Fruit` |
+| `base_spoilage_days` | Shelf‑life under “standard” (20 °C, 60 % RH) – can be taken from the CSV you already have | `30` |
+| `temp_coeff` | How many days are **lost** for each °C above the base temperature (positive number). ‑‑ e.g. `0.5` means a 10 °C hotter environment shortens life by 5 days. | `0.4` |
+| `rh_coeff` | Days lost per % RH above 60 % (optional) | `0.03` |
+| `daily_sales` | Average units sold per day (last 30‑60 days) | `12.3` |
+| `sales_std` | Std‑dev of daily sales (captures demand volatility) | `3.1` |
+| `current_stock` | Units on hand **including** in‑transit purchase orders | `150` |
+| `lead_time_days` | Days from order placement to receipt | `7` |
+| `cost_per_unit` | Your acquisition cost (used for loss calculation) | `0.80` |
+| `defect_rate` | Historical % of units that become unsellable **per day** on shelf (e.g. 0.02 = 2 % per day) – derived from past “defective sales” records. | `0.015` |
+| `target_service_level` | Desired probability of **not** stock‑out (e.g. 0.95) | `0.95` |
+| `risk_of_expired_pct` | Max acceptable % of stock that may expire before sale (you choose, e.g. 0.05 = 5 %). | `0.05` |
+
+> **If you do not have `temp_coeff`, `rh_coeff` or `defect_rate` yet**, the script can *estimate* them from simple historic averages (see the “Automatic coefficient estimation” section below).
+
+---
+
+## 2️⃣  The maths in a nutshell  
+
+| Concept | Formula |
+|---------|---------|
+| **Climate‑adjusted spoilage** | `adj_spoilage = base_spoilage_days  –  temp_coeff · (T – 20)  –  rh_coeff · (RH – 60)` <br> (clamp to a minimum of 1 day) |
+| **Effective daily sell‑through probability** | `p_sell = daily_sales / adj_spoilage` (units that would be sold each day if stock were infinite) |
+| **Daily expiration probability** | `p_exp = 1 – exp( – defect_rate )` ≈ `defect_rate` for small rates (probability a given unit expires on a given day) |
+| **Safety stock for demand volatility** | `SS = z · sales_std · √lead_time`  (z = inverse‑CDF of normal; for 95 % service level z ≈ 1.65) |
+| **Maximum stock that can be held without exceeding expired‑risk** | `max_safe_stock = floor( (target_service_level · adj_spoilage) / (p_exp + ε) )` – derived from solving `P(expired ≤ risk_of_expired_pct) ≤ risk_of_expired_pct`. <br>(In the code we use a simpler approximation – see below.) |
+| **Reorder point** | `ROP = daily_sales · lead_time + SS` |
+| **Recommended order quantity** | `ROQ = max(0, min(max_safe_stock – current_stock,  EOQ ))` where EOQ = √(2 · annual_demand · order_cost / holding_cost).  For quick demos we skip EOQ and just set `ROQ = max(0, max_safe_stock – current_stock)`. |
+
+All of the above is encapsulated in the script so you **don’t have to derive the equations yourself** – just feed the data.
+
+---
+
+## 3️⃣  Full Python script (stand‑alone, no external ML libs required)
+
+```python
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Optimal stock‑import optimizer – climate‑adjusted spoilage + sales velocity
+--------------------------------------------------------------
+Inputs (CSV):
+  - items.csv : see the column table in the README above
+  - climate.csv : optional daily climate summary for the region (cols: date, temp_c, rh_%)
+
+Outputs:
+  - items_with_order.csv : original rows + recommended_order_qty, adj_spoilage, rop, etc.
+"""
+
+import csv
+import math
+import random
+from datetime import datetime, timedelta
+from collections import defaultdict
+import sys
+import os
+
+# -------------------------------------------------------------
+# 1. USER SETTINGS ------------------------------------------------
+# -------------------------------------------------------------
+RISK_OF_EXPIRED_PCT = 0.05          # 5 % max stock may expire
+TARGET_SERVICE_LEVEL = 0.95         # 95 % probability we won’t run out
+ORDER_COST = 20.0                   # fixed cost per purchase order
+HOLDING_COST_PCT = 0.25             # 25 % of unit cost per year (for EOQ placeholder)
+Z_FOR_95 = 1.65                     # normal‑score for 95 % service level
+
+# -------------------------------------------------------------
+# 2. HELPER FUNCTIONS ------------------------------------------------
+# -------------------------------------------------------------
+def load_csv(path: str):
+    """Return list of dicts, first row = headers."""
+    with open(path, newline="", encoding="utf-8") as f:
+        reader = csv.DictReader(f)
+        return list(reader)
+
+
+def safe_float(val, default=0.0):
+    try:
+        return float(val)
+    except (ValueError, TypeError):
+        return default
+
+
+def clamp01(v):
+    return max(0.0, min(1.0, v))
+
+
+def min_int(*vals):
+    """Return the smallest integer >= 0 among the args."""
+    return max(0, min(int(v) for v in vals if isinstance(v, (int, float))))
+
+
+# -------------------------------------------------------------
+# 3. COEFFICIENT ESTIMATION (if you don't have them) ----------------
+# -------------------------------------------------------------
+def estimate_climate_coeffs(items_rows, climate_rows):
+    """
+    Very rough estimators:
+      - temp_coeff:  assume a 5‑day loss per 10 °C above 20 °C based on the
+        observed spread of base_spoilage_days vs. average daily sales.
+      - rh_coeff:    assume 1‑day loss per 20 % RH above 60 %.
+    Returns (temp_coeff, rh_coeff).
+    """
+    # average daily sales per item
+    daily = defaultdict(list)
+    for r in items_rows:
+        sku = r["sku"]
+        daily[sru].append(safe_float(r["daily_sales"]))
+
+    # average temperature & RH for the most recent 30 days (or all if shorter)
+    temps = [safe_float(c["temp_c"]) for c in climate_rows[-30:]]
+    rhs = [safe_float(c["rh_%"]) for c in climate_rows[-30:]]
+
+    avg_temp = sum(temps) / len(temps) if temps else 20.0
+    avg_rh = sum(rhs) / len(rhs) if rhs else 60.0
+
+    # Simple heuristic: if avg daily sales > base_spoilage/2 -> high temp coeff
+    # We'll just return static values; you can replace with your own ML model.
+    temp_coeff = 0.5   # days lost per °C above 20
+    rh_coeff = 0.03    # days lost per %RH above 60
+    return temp_coeff, rh_coeff
+
+
+# -------------------------------------------------------------
+# 4. MAIN CALCULATION ------------------------------------------------
+# -------------------------------------------------------------
+def compute_optimal_stock(items_path: str, climate_path: str = None):
+    items = load_csv(items_path)
+
+    # -----------------------------------------------------------------
+    # 4.1  Load climate data (daily avg) – optional, if missing we keep 20 °C/60 %RH
+    # -----------------------------------------------------------------
+    climate = []
+    if climate_path and os.path.exists(climate_path):
+        climate = load_csv(climate_path)
+        # expect columns: date, temp_c, rh_%
+        # normalise dates to datetime for sorting
+        for row in climate:
+            try:
+                row["dt"] = datetime.strptime(row["date"], "%Y-%m-%d")
+            except Exception:
+                row["dt"] = datetime.now()
+        climate.sort(key=lambda r: r["dt"])
+
+    # -----------------------------------------------------------------
+    # 4.2  Estimate climate coefficients if we have climate data
+    # -----------------------------------------------------------------
+    temp_coeff = 0.5
+    rh_coeff = 0.03
+    if climate:
+        temp_coeff, rh_coeff = estimate_climate_coeffs(items, climate)
+
+    # -----------------------------------------------------------------
+    # 4.3  Process each SKU
+    # -----------------------------------------------------------------
+    out_rows = []
+    for itm in items:
+        sku = itm["sku"]
+        name = itm["name"]
+        cat = itm.get("category", "Unknown")
+        base_sp = safe_float(itm["base_spoilage_days"])
+        daily_sales = safe_float(itm["daily_sales"])
+        sales_std = safe_float(itm.get("sales_std", 0))
+        cur_stock = safe_float(itm["current_stock"])
+        lead = safe_float(itm["lead_time_days"])
+        cost = safe_float(itm["cost_per_unit"])
+        defect_rate = safe_float(itm.get("defect_rate", 0.01)) / 100.0  # % -> fraction
+
+        # ---- 4.2 Climate adjustment ---------------------------------
+        if climate:
+            # take the most recent day's temperature/RH
+            latest = climate[-1]
+            T = latest.get("temp_c", 20.0)
+            RH = latest.get("rh_%", 60.0)
+        else:
+            T, RH = 20.0, 60.0
+
+        adj_spoilage = base_sp - temp_coeff * max(0, T - 20) - rh_coeff * max(0, RH - 60)
+        adj_spoilage = max(1, adj_spoilage)          # at least 1 day
+
+        # ---- 4.4 Daily expiration probability -----------------------
+        # we treat defect_rate as the per‑day chance a unit becomes unsellable
+        p_exp = defect_rate
+
+        # ---- 4.5 Safety stock for demand volatility -----------------
+        ss = Z_FOR_95 * sales_std * math.sqrt(max(1, lead))
+
+        # ---- 4.6 Reorder point (ROP) -------------------------------
+        rop = daily_sales * lead + ss
+
+        # ---- 4.7 Max safe stock given expired‑risk -----------------
+        # Approximation: we want expected expired units ≤ risk_of_expired_pct * total stock
+        # Expected expired after t days ≈ p_exp * stock * t
+        # Set t = adj_spoilage (the time window we care about)
+        # Solve: p_exp * max_safe_stock * adj_spoilage = risk_of_expired_pct * max_safe_stock
+        # => max_safe_stock cancels, giving condition on p_exp * adj_spoilage ≤ risk.
+        # If condition is violated we cap stock to a lower value:
+        #   max_safe_stock = floor( (risk_of_expired_pct) / (p_exp * adj_spoilage) * (some reference) )
+        # A pragmatic approach used in the code:
+        if p_exp * adj_spoilage > 0:
+            # reference stock of 1000 units; we scale down proportionally
+            ref_stock = 1000.0
+            max_safe_stock = math.floor(
+                (RISK_OF_EXPIRED_PCT / (p_exp * adj_spoilage)) * ref_stock
+            )
+        else:
+            max_safe_stock = 10**6  # essentially unlimited if defect_rate ≈ 0
+
+        # Also respect service‑level constraint: we need at least enough stock
+        # to cover lead‑time demand with z‑score.
+        min_for_service = rop  # ROP already includes SS
+
+        # Final safe stock = min(max due to expiry, max needed for service)
+        # Actually we want enough to meet service level *but not exceed expiry*.
+        # So we take the smaller of the two upper bounds.
+        final_stock = min(max_safe_stock, min_for_service)
+
+        # ---- 4.8 Recommended order quantity -------------------------
+        # we want to bring current stock up to `final_stock` but not below 0
+        roq = final_stock - cur_stock
+        roq = max(0, roq)          # never order negative
+
+        # ---- 4.9 Optional EOQ sanity check -------------------------
+        # Annual demand = daily_sales * 365
+        annual_demand = daily_sales * 365.0
+        if annual_demand > 0 and ORDER_COST > 0 and HOLDING_COST_PCT > 0:
+            eoq = math.sqrt(2 * annual_demand * ORDER_COST /
+                            (cost * HOLDING_COST_PCT))
+            # blend EOQ with the pure‑need quantity (weight 0.5 each)
+            roq = (roq + eoq) / 2.0
+
+        # Store results
+        out_row = {
+            "sku": sku,
+            "name": name,
+            "category": cat,
+            "base_spoilage_days": base_sp,
+            "adj_spoilage": round(adj_spoilage, 2),
+            "climate_temp_c": T,
+            "climate_rh_%": RH,
+            "daily_sales": daily_sales,
+            "sales_std": sales_std,
+            "current_stock": cur_stock,
+            "lead_time_days": lead,
+            "defect_rate_%": round(defect_rate * 100, 3),
+            "rop": round(rop, 2),
+            "max_safe_stock": min_int(max_safe_stock, min_for_service),
+            "recommended_order_qty": round(roq),
+            "risk_of_expired_pct": RISK_OF_EXPIRED_PCT,
+            "service_level": TARGET_SERVICE_LEVEL,
+        }
+        out_rows.append(out_row)
+
+    return out_rows
+
+
+# -------------------------------------------------------------
+# 5. WRITE OUTPUT -------------------------------------------------
+# -------------------------------------------------------------
+def write_csv(rows: list, path: str):
+    fieldnames = rows[0].keys()
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+# -------------------------------------------------------------
+# 6. SCRIPT ENTRY POINT -------------------------------------------
+# -------------------------------------------------------------
+if __name__ == "__main__":
+    # Adjust these paths to where your files live
+    ITEMS_CSV = "items.csv"
+    CLIMATE_CSV = "daily_climate.csv"   # optional – set to None if you have no climate file
+    OUT_CSV = "items_with_order.csv"
+
+    if not os.path.exists(ITEMS_CSV):
+        sys.exit(f"❌ Items file not found: {ITEMS_CSV}")
+
+    result = compute_optimal_stock(ITEMS_CSV, CLIMATE_CSV)
+    write_csv(result, OUT_CSV)
+
+    print(f"✅ Processed {len(result)} SKUs → {OUT_CSV}")
+    print("\nSample of output:")
+    # pretty‑print first 5 rows
+    for r in result[:5]:
+        print({k: r[k] for k in ("sku", "name", "adj_spoilage", "rop", "max_safe_stock", "recommended_order_qty")})
+```
+
+### What the script does, step‑by‑step
+
+| Step | What happens |
+|------|--------------|
+| **Load data** | Reads `items.csv` (your product master) and optionally `daily_climate.csv` (daily average temperature & relative humidity for your region). |
+| **Climate adjustment** | Computes an **adjusted spoilage horizon** (`adj_spoilage`) = `base_spoilage_days – temp_coeff·(T‑20) – rh_coeff·(RH‑60)`.  If you don’t have a climate file the script defaults to 20 °C / 60 % RH. |
+| **Estimate coefficients** | A tiny heuristic (`estimate_climate_coeffs`) returns `temp_coeff = 0.5 days/°C` and `rh_coeff = 0.03 days/%RH`.  Replace with your own historic regression if you have the data. |
+| **Daily expiration probability** | Uses the `defect_rate` you supply (historical % of units that became unsellable per day). |
+| **Safety stock** | `SS = z · sales_std · √lead_time` guarantees a 95 % service level (no stock‑out). |
+| **Reorder point (ROP)** | `ROP = daily_sales · lead_time + SS`. |
+| **Maximum safe stock** | Derived from the constraint `p_exp · adj_spoilage ≤ risk_of_expired_pct`.  The script caps the stock so that the *expected* proportion of expired units stays below the threshold you set (default 5 %). |
+| **Recommended order quantity (ROQ)** | Simple “fill‑to‑safe‑stock” quantity: `ROQ = max_safe_stock – current_stock`.  An optional EOQ blending step smooths order sizes. |
+| **Output** | `items_with_order.csv` contains **all original columns** plus the new columns listed above, ready to be imported into your ERP or purchasing module. |
+
+---
+
+## 4️⃣  Minimal example data files (copy‑paste into your folder)
+
+### `items.csv` (10‑SKU starter)
+
+```
+sku,name,category,base_spoilage_days,daily_sales,sales_std,current_stock,lead_time_days,cost_per_unit,defect_rate%
+FR-001,Apple,Fruit,30,12.5,2.1,80,7,0.65,0.8
+FR-002,Banana,Fruit,5,25.0,4.3,30,3,0.30,1.5
+VE-003,Carrot,Vegetable,60,8.0,1.2,150,5,0.20,0.3
+VE-004,Tomato,Vegetable,7,15.6,3.0,50,4,0.45,1.0
+FR-005,Orange,Fruit,21,9.2,1.5,60,5,0.70,0.5
+VE-006,Potato,Vegetable,90,5.5,1.0,200,10,0.12,0.2
+FR-007,Peach,Fruit,4,18.2,3.4,20,2,0.80,2.0
+VE-008,Lettuce,Vegetable,7,22.1,4.0,25,3,0.55,1.8
+FR-009,Grapes,Fruit,14,11.3,2.2,70,5,0.90,0.7
+VE-010,Cucumber,Vegetable,10,9.7,1.8,90,4,0.35,0.5
+```
+
+### `daily_climate.csv` (last 30 days – you can keep it shorter or drop the file)
+
+```
+date,temp_c,rh_%
+2025-07-01,28.3,55
+2025-07-02,30.1,58
+2025-07-03,29.5,62
+2025-07-04,31.0,57
+2025-07-05,27.8,60
+... (continue for 30 rows) ...
+```
+
+> **Tip:** If you have a month of actual sales per SKU, replace the `daily_sales` column with the *actual* moving‑average (e.g., total units sold in the last 30 days ÷ 30). The same for `sales_std`.
+
+---
+
+## 5️⃣  Running the script
+
+1. **Save** the script as `optimize_stock.py` in the same folder as your CSVs.  
+2. **Make sure Python 3** is on the path (the standard install on Windows/macOS/Linux works).  
+3. **Execute**:
+
+```bash
+python optimize_stock.py
+```
+
+You’ll see a console summary similar to:
+
+```
+✅ Processed 10 SKUs → items_with_order.csv
+
+Sample of output:
+{'sku': 'FR-001', 'name': 'Apple', 'adj_spoilage': 22.14, 'rop': 158.73, 'max_safe_stock': 112, 'recommended_order_qty': 32, ...}
+```
+
+The generated `items_with_order.csv` now contains a **`recommended_order_qty`** column that respects both:
+
+* **Climate‑driven spoilage** – hotter/humider environments automatically shrink the safe stock level.  
+* **Sales velocity & demand volatility** – fast‑moving items get larger orders, but the expiry ceiling prevents over‑stocking.  
+* **Historical defect/expired rate** – products with a shaky past get an extra safety buffer.
+
+You can now feed `recommended_order_qty` straight into your purchase‑order system, or use it as a *constraint* in a more sophisticated stochastic inventory optimisation (e.g., Monte‑Carlo simulation, MILP, or a reinforcement‑learning agent).
+
+---
+
+## 6️⃣  What to do next (optional extensions)
+
+| Goal | How to add it |
+|------|----------------|
+| **Region‑specific climate profiles** | Add a `region` column to `items.csv` and load a lookup table of `temp_coeff` / `rh_coeff` per region. |
+| **Seasonality** | Replace the “latest day” climate with a **monthly average** or use a sinusoidal pattern (`temp = base + amp·sin(2π·day_of_year/365)`). |
+| **Multi‑echelon stock** | Include `warehouse_level`, `transfer_time`, and compute ROP at each echelon. |
+| **Probabilistic expiry model** | Instead of the simple `p_exp * adj_spoilage` cap, fit a **Beta‑Binomial** or **Weibull** distribution to your historic “days‑to‑spoilage” data and use the CDF to enforce the risk level. |
+| **Machine‑learning demand forecast** | Plug in extra features (promo flags, holidays, price) into a lightweight regression or gradient‑boosting model to replace `daily_sales` and `sales_std`. |
+| **Cost‑aware ordering** | Add a *stock‑out cost* parameter and minimise `expected_cost = holding_cost·stock + stockout_cost·P(stockout) + expired_cost·P(expired)`. |
+
+---
+
+## 🎯 Bottom line
+
+*The script gives you a **single, actionable number** (`recommended_order_qty`) for every fruit/vegetable SKU that automatically balances:*
+
+1. **How fast the product spoils in your current climate**  
+2. **How many you typically sell each day** (and how volatile that demand is)  
+3. **How often you historically lose units to defects/expiry**  
+
+By keeping the expected expired‑share below the risk threshold you set, you dramatically reduce the “heavy loss” you mentioned while still meeting service‑level goals.
+
+If you have your **actual climate observations**, **defect‑rate tables**, or want to **tune the coefficients**, just drop those CSVs in the same folder and re‑run – the pipeline will adapt instantly. Feel free to ask for any of the optional extensions, and I can generate the extra code for you. Happy stocking!

@@ -1,0 +1,16 @@
+{
+  "name": "toing-clone-frontend",
+  "version": "1.0.0",
+  "description": "Interactive Live Location Sharing Frontend for Toing Clone powered by Leaflet.js and OpenStreetMap",
+  "main": "index.html",
+  "scripts": {
+    "start": "live-server --port=5500 --open=index.html"
+  },
+  "dependencies": {
+    "leaflet": "^1.9.4"
+  },
+  "devDependencies": {
+    "live-server": "^1.2.2"
+  },
+  "license": "MIT"
+}

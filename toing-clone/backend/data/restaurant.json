@@ -1,0 +1,63 @@
+{
+  "name": "",
+  "tagline": "Freshly prepared & delivered straight to your pinned location",
+  "latitude": 17.4065,
+  "longitude": 78.4691,
+  "deliveryRadiusKm": 25,
+  "menu": [
+    {
+      "id": "item_1",
+      "name": "Paneer Butter Masala",
+      "category": "Main Course",
+      "price": 240,
+      "isVeg": true,
+      "description": "Cottage cheese cubes simmered in rich creamy tomato cashew gravy.",
+      "imageUrl": "https://images.unsplash.com/photo-1631452180519-c014fe946bc7?auto=format&fit=crop&w=600&q=80"
+    },
+    {
+      "id": "item_2",
+      "name": "Hyderabadi Dum Biryani",
+      "category": "Biryani & Rice",
+      "price": 290,
+      "isVeg": false,
+      "description": "Aromatic basmati rice slow-cooked with saffron, herbs, and tender spices.",
+      "imageUrl": "https://images.unsplash.com/photo-1563379091339-03b21ab4a4f8?auto=format&fit=crop&w=600&q=80"
+    },
+    {
+      "id": "item_3",
+      "name": "Crispy Chilli Paneer Dry",
+      "category": "Starters",
+      "price": 195,
+      "isVeg": true,
+      "description": "Wok-tossed crispy paneer with bell peppers, garlic, and scallions.",
+      "imageUrl": "https://images.unsplash.com/photo-1567188040759-fb8a883dc6d8?auto=format&fit=crop&w=600&q=80"
+    },
+    {
+      "id": "item_4",
+      "name": "Butter Garlic Naan (2 Pcs)",
+      "category": "Breads",
+      "price": 75,
+      "isVeg": true,
+      "description": "Soft tandoor-baked flatbread brushed with roasted garlic butter.",
+      "imageUrl": "https://images.unsplash.com/photo-1626074353765-517a681e40be?auto=format&fit=crop&w=600&q=80"
+    },
+    {
+      "id": "item_5",
+      "name": "Veg Dum Handi Biryani",
+      "category": "Biryani & Rice",
+      "price": 230,
+      "isVeg": true,
+      "description": "Fragrant basmati rice layered with spiced seasonal vegetables & caramelized onions.",
+      "imageUrl": "https://images.unsplash.com/photo-1589302168068-964664d93dc0?auto=format&fit=crop&w=600&q=80"
+    },
+    {
+      "id": "item_6",
+      "name": "Classic Cold Coffee & Brownie",
+      "category": "Beverages & Desserts",
+      "price": 160,
+      "isVeg": true,
+      "description": "Chilled espresso blended with creamy milk served alongside warm walnut brownie.",
+      "imageUrl": "https://images.unsplash.com/photo-1461023058943-07fcbe16d735?auto=format&fit=crop&w=600&q=80"
+    }
+  ]
+}

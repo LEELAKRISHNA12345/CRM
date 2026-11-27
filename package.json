@@ -1,0 +1,12 @@
+{
+  "name": "restaurant-online-ordering",
+  "version": "1.0.0",
+  "description": "Single-restaurant online ordering and live delivery location platform",
+  "main": "toing-clone/backend/server.py",
+  "scripts": {
+    "start": "python toing-clone/backend/server.py",
+    "dev": "python toing-clone/backend/server.py"
+  },
+  "author": "",
+  "license": "MIT"
+}
